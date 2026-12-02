@@ -1,5 +1,6 @@
 # Virtual environment
 .venv/
+.venv-a/
 
 # Python
 __pycache__/
@@ -29,3 +30,7 @@ dist/
 
 # PyInstaller
 *.spec
+# Local databases
+src/instance/*.db
+src/instance/*.sqlite
+src/instance/*.sqlite3
