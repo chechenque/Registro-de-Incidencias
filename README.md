@@ -2,6 +2,8 @@
 
 Aplicación web desarrollada en Python y Flask para el registro, consulta, seguimiento por comentarios y administración de incidencias con control de acceso basado en roles.
 
+- **URL pública en producción (Render):** https://registro-incidencias-eh0a.onrender.com
+
 ---
 
 ## 1. Descripción general y problema que resuelve
@@ -159,9 +161,9 @@ uv run python -m compileall -q src tests
 
 ## 11. Despliegue
 
-La aplicación está preparada para despliegue automático en **Render** mediante [`render.yaml`](render.yaml), ejecutando `gunicorn wsgi:app` con base de datos PostgreSQL persistente y variables de entorno (`SECRET_KEY`, `DATABASE_URL`).
+La aplicación está desplegada en **Render** mediante [`render.yaml`](render.yaml), ejecutando `gunicorn wsgi:app` con base de datos PostgreSQL persistente y variables de entorno (`SECRET_KEY`, `DATABASE_URL`).
 
-- **URL pública:** *Pendiente de publicar en Render y pegar aquí la URL viva.*
+- **URL pública:** https://registro-incidencias-eh0a.onrender.com
 
 ## 12. Documentación y referencias
 

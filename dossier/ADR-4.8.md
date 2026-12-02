@@ -1,7 +1,8 @@
 # ADR-4.8 — Estrategia de despliegue público y servidor WSGI
 
-- **Fecha:** 2026-11-30
+- **Fecha:** 2026-12-01
 - **Proyecto:** Registro de incidencias
+- **Estado:** Aceptado (desplegado en Render)
 
 ## 1. Contexto
 
@@ -40,15 +41,15 @@ Limitaciones:
 
 ## 4. Decisión
 
-Se define **Gunicorn** como servidor WSGI apuntando a `wsgi:app` y un despliegue en plataforma PaaS con variables de entorno (`SECRET_KEY`, `DATABASE_URL`) y base de datos persistente.
+Se adopta **Gunicorn** como servidor WSGI apuntando a `wsgi:app` y **Render** como plataforma PaaS mediante infraestructura declarativa en `render.yaml`, con base de datos **PostgreSQL** administrada y variables de entorno (`SECRET_KEY`, `DATABASE_URL`).
 
-*Nota de estado:* `wsgi.py` ya está implementado y verificado localmente; resta agregar `gunicorn` a las dependencias, configurar el proveedor elegido y validar la URL pública final.
+- **URL pública desplegada:** https://registro-incidencias-eh0a.onrender.com
 
 ## 5. Consecuencias
 
-- La aplicación lee `SECRET_KEY` y `DATABASE_URL` desde `os.environ` en `create_app()`.
-- Se documentará un archivo `.env.example` sin valores reales para guiar la configuración de producción.
-- Una vez completado el despliegue, este ADR se actualizará a estado **Aceptado** con la evidencia del proveedor y la verificación pública.
+- La aplicación lee `SECRET_KEY` y `DATABASE_URL` desde `os.environ` en `create_app()`, normalizando el prefijo `postgres://` / `postgresql://` a `postgresql+psycopg://` para compatibilidad con `psycopg` v3.
+- El archivo `.env.example` documenta las variables requeridas sin exponer secretos en el repositorio.
+- Cada `git push` a la rama conectada dispara una construcción reproducible y despliegue automático con HTTPS.
 
 ## 6. Qué me haría cambiar de opinión
 
