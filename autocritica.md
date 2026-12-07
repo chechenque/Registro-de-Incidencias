@@ -1,30 +1,44 @@
 # Autocrítica del proyecto: Registro de Incidencias
 
-- **Fecha:** 2026-12-01
+- **Fecha:** 2026-12-06
 - **Proyecto:** Registro de incidencias (Proyecto Integrador — Módulo 4)
 
-## 1. Decisiones acertadas
+---
 
-- **Patrón Application Factory (`create_app`) y Blueprints:** permitió aislar completamente cada prueba automatizada con SQLite en memoria (`sqlite://`) sin tocar ni contaminar la base de datos local de desarrollo.
-- **Gestión de dependencias con `uv` y `uv.lock`:** el experimento de reproducibilidad (`spike-4.1`, `ADR-4.1`) confirmó un entorno consistente y facilitó ejecutar pruebas y comandos de forma uniforme.
-- **Seguridad verificada en servidor y probada:** implementar control de acceso por roles en las rutas (`@login_required`, `obtener_incidencia_autorizada`, validación de `es_administrador()`) y protección CSRF global con `Flask-WTF`, respaldado por 28 pruebas automatizadas, evitó depender únicamente de ocultar enlaces en las plantillas.
-- **Separación de creación de administradores vía CLI:** impedir que `/registro` cree administradores y delegar esa operación a `flask crear-administrador` reduce la superficie de ataque frente a escalamiento de privilegios.
+## 1. ¿Qué no probaste y qué riesgo asumiste?
 
-## 2. Dificultades técnicas encontradas y cómo se resolvieron
+Aunque la suite automatizada cuenta con **28 pruebas exitosas** (`uv run pytest`) que verifican autenticación, protección CSRF, control de acceso por roles (`302`, `403`, `404`), relaciones de modelos y el comando CLI `crear-administrador`, quedaron fuera de prueba cuatro áreas concretas:
 
-- **Descubrimiento de la CLI de Flask:** inicialmente `flask --help` no detectaba la aplicación desde la raíz del repositorio. Se resolvió creando `wsgi.py` en la raíz, lo que además estandarizó el punto de entrada para despliegue WSGI con Gunicorn.
-- **Consultas N+1 en vistas de listado y detalle:** al auditar `routes.py`, se identificó que las relaciones `incidencia.reportante` y `comentario.autor` se cargaban de forma perezosa al renderizar las plantillas. Se incorporó `selectinload` y se unificó el estilo de consultas a SQLAlchemy 2.0.
-- **Higiene del repositorio Git:** durante el desarrollo se detectó la inclusión accidental de `src/instance/incidencias.db`; se eliminó del seguimiento de Git y se reforzó `.gitignore`.
-- **Inconsistencias menores de empaquetado y código:** el script `registro-incidencias` en `pyproject.toml` apuntaba a una función `main()` inexistente y existían importaciones duplicadas en `forms.py` y `routes.py`, todo corregido en la fase de consolidación.
+1. **Pruebas de integración contra PostgreSQL real:** todas las pruebas en `tests/` se ejecutan contra SQLite en memoria (`sqlite://`).
+   - **Riesgo asumido:** diferencias de comportamiento entre SQLite y PostgreSQL (tipos estrictos, zonas horarias en `DateTime(timezone=True)`, bloqueos de escritura concurrente y la normalización de `DATABASE_URL` a `postgresql+psycopg://`) solo se detectan al desplegar en Render, no en CI/local.
+2. **Pruebas de carga, concurrencia y sesiones bajo tráfico simultáneo:** no se realizaron pruebas de estrés ni de peticiones concurrentes sobre `/incidencias`, `/administracion` o creación simultánea de comentarios.
+   - **Riesgo asumido:** desconocer el punto exacto de saturación de memoria y latencia del servidor WSGI en producción.
+3. **Pruebas end-to-end en navegador real (JavaScript/renderizado/cookies):** todas las pruebas usan `app.test_client()` de Flask sin navegador real.
+   - **Riesgo asumido:** posibles detalles de usabilidad móvil, renderizado CSS o manejo real de cookies `Secure`/`SameSite` detrás del proxy inverso HTTPS de Render.
+4. **Encabezados de seguridad HTTP y límites de tasa (*rate limiting*):** no se implementó ni probó limitación de intentos en `/login` ni encabezados como `Content-Security-Policy` o `X-Frame-Options`.
+   - **Riesgo asumido:** exposición a fuerza bruta en `/login` en la URL pública si no se añade posteriormente un *rate limiter* (ej. `Flask-Limiter`).
 
-## 3. Limitaciones actuales de la aplicación
+---
 
-- **Asignación de responsables:** aunque el protocolo inicial menciona asignar responsables a una incidencia, el alcance implementado se concentró en el flujo de estados (`abierta`, `en_proceso`, `resuelta`, `cerrada`), prioridades y comentarios; la asignación explícita de un responsable queda como mejora pendiente.
-- **Sin migraciones formales de esquema:** la inicialización de tablas depende de `db.create_all()`. Para evoluciones futuras del esquema en producción con datos existentes será necesario integrar `Flask-Migrate` (Alembic).
-- **Sin filtros ni paginación en listados:** con un volumen alto de incidencias, `/incidencias` y `/administracion` requerirán paginación y filtros por estado o prioridad.
-- **Validación empírica del problema pendiente:** como se reconoce honestamente en `protocol.md`, las fuentes respaldan buenas prácticas de diseño y seguridad, pero no sustituyen evidencia directa levantada en una organización específica.
+## 2. ¿Qué componente exacto se rompe primero con 10× usuarios y por qué?
 
-## 4. Aprendizajes y mejoras futuras
+Con un incremento de **10× usuarios concurrentes** (y su consiguiente volumen de incidencias), los dos componentes que fallan primero en cadena son:
 
-- **Aprendizajes clave:** la importancia de probar casos negativos de seguridad (`401`, `403`, `404`, rechazo CSRF), auditar consultas ORM para evitar N+1 y mantener sincronizada la documentación arquitectónica (ADRs) con la implementación real.
-- **Próximas mejoras:** incorporar asignación de responsables, filtros y búsqueda por estado/prioridad, migraciones con Alembic, y encabezados de seguridad HTTP adicionales en producción (como `Content-Security-Policy` y cookies `Secure`/`HttpOnly`).
+1. **El servidor WSGI en `render.yaml` (`gunicorn wsgi:app` sin workers/threads configurados en el plan Free de Render):**
+   - Por defecto, Gunicorn arranca con **1 solo worker síncrono** (`sync`). Cada petición que espera I/O de red hacia PostgreSQL bloquea por completo al único worker disponible. Con 10× usuarios simultáneos, la cola de peticiones se satura, los tiempos de respuesta crecen linealmente y el proxy inverso de Render comienza a devolver errores `502 Bad Gateway` / `504 Gateway Timeout`.
+2. **Las consultas sin paginación y agregación en Python en `panel_administracion()` y `listar_incidencias()` (`src/registro_incidencias/routes.py`):**
+   - `panel_administracion()` ejecuta `db.session.scalars(consulta).all()` cargando **todas** las incidencias y sus reportantes en memoria RAM (limitada a 512 MB en Render Free), y luego recorre la lista completa **4 veces en Python** con `sum(...)` para calcular el resumen (`abiertas`, `en_proceso`, `resueltas`, `cerradas`) en lugar de usar `COUNT(*) ... GROUP BY estado` en SQL y paginación (`LIMIT`/`OFFSET`).
+   - Al crecer el volumen de registros con 10× usuarios, tanto el consumo de RAM del worker como el tiempo de serialización HTML de la tabla en `administracion.html` degradan el servicio hasta provocar reinicios por *Out Of Memory (OOM)*.
+
+---
+
+## 3. ¿En qué ADR te equivocaste o qué evidencia te faltó ver a tiempo?
+
+1. **Inconsistencia en `ADR-4.1` (Gestión de dependencias con `uv` y `uv.lock`):**
+   - **El error:** en `ADR-4.1` se eligió `uv` + `uv.lock` para garantizar reproducibilidad exacta de versiones. Sin embargo, al configurar el despliegue real en `render.yaml`, se utilizó `buildCommand: pip install .`, lo que instala las versiones más recientes compatibles con `pyproject.toml` e **ignora `uv.lock`**.
+   - **Evidencia que faltó ver a tiempo:** no se probó el comando de build en el entorno de Render usando `uv sync --frozen` antes de dar por cerrada la reproducibilidad en producción.
+2. **Subestimación operativa en `ADR-4.8` (Despliegue en Render Free):**
+   - **El error:** se asumió que podría ejecutarse `flask crear-administrador` directamente desde la consola web (Shell) de Render.
+   - **Evidencia que faltó ver a tiempo:** el plan gratuito de Render no habilita Shell interactivo, por lo que hubo que crear el administrador desde local apuntando a la `External Database URL` de PostgreSQL.
+3. **Omisión de migraciones en `ADR-4.4` (Persistencia con `db.create_all()`):**
+   - **El error:** confiar en `db.create_all()` dentro de `create_app()` funciona para una primera creación limpia, pero impide evolucionar el esquema en producción sin borrar tablas (por ejemplo, si se quisiera agregar el campo `responsable_id` mencionado en `protocol.md`). Faltó evaluar `Flask-Migrate` (Alembic) desde el inicio.
