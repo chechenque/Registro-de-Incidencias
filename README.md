@@ -3,6 +3,7 @@
 Aplicación web desarrollada en Python y Flask para el registro, consulta, seguimiento por comentarios y administración de incidencias con control de acceso basado en roles.
 
 - **URL pública en producción (Render):** https://registro-incidencias-eh0a.onrender.com
+- **Video de defensa (5 min):** https://youtu.be/havZX3XVVfI
 
 ---
 
